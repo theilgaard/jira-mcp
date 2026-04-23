@@ -140,13 +140,16 @@ def create_issue(
     description: str | None = None,
     description_adf: dict[str, Any] | None = None,
     priority: str | None = None,
+    parent_key: str | None = None,
+    epic_link: str | None = None,
 ) -> dict[str, Any]:
-    """Create a new Jira issue.
+    """Create a new Jira issue, including subtasks and epics.
 
     Args:
         project_key: The project key, e.g. APD
         summary: The issue summary / title
-        issue_type: Issue type name, e.g. Task, Story, Bug (default: Task)
+        issue_type: Issue type name, e.g. Task, Story, Bug, Epic, Sub-task
+            (default: Task). Use "Epic" to create an epic.
         description: Optional plain-text description (auto-converted to ADF).
             Separate paragraphs with a blank line; line breaks within a paragraph
             are preserved as hard breaks.
@@ -154,6 +157,12 @@ def create_issue(
             (ADF) object, e.g. {"version": 1, "type": "doc", "content": [...]}.
             Takes precedence over ``description`` when both are provided.
         priority: Optional priority name, e.g. High, Medium, Low
+        parent_key: Key of the parent issue (optional). Required when creating a
+            subtask (issue_type="Sub-task"). Also used in team-managed
+            (next-gen) projects to nest a Story or Task under an Epic.
+        epic_link: Key of the epic to link this issue to (optional). Used in
+            classic Jira projects via the customfield_10014 epic-link field.
+            For team-managed projects use ``parent_key`` instead.
     """
     fields: dict[str, Any] = {
         "project": {"key": project_key},
@@ -165,6 +174,10 @@ def create_issue(
         fields["description"] = adf
     if priority:
         fields["priority"] = {"name": priority}
+    if parent_key is not None:
+        fields["parent"] = {"key": parent_key}
+    if epic_link is not None:
+        fields["customfield_10014"] = epic_link
 
     with _client() as client:
         r = client.post(f"{_API_BASE_V3}/issue", json={"fields": fields})
