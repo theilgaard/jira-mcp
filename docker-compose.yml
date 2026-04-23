@@ -1,0 +1,12 @@
+services:
+  jira-mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: jira-mcp
+    # No ports — this server runs over stdio, spawned by VS Code.
+    # Use `docker compose build` to build the image, then VS Code
+    # runs `docker run --rm -i jira-mcp` with credentials injected
+    # via environment variables from mcp.json.
+    stdin_open: true
+    tty: false
