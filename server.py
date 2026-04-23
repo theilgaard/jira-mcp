@@ -25,6 +25,7 @@ if not all([_JIRA_URL, _JIRA_EMAIL, _JIRA_API_TOKEN]):
     sys.exit(1)
 
 _API_BASE = f"{_JIRA_URL}/rest/api/2"
+_API_BASE_V3 = f"{_JIRA_URL}/rest/api/3"
 _AUTH = (_JIRA_EMAIL, _JIRA_API_TOKEN)
 _HEADERS = {"Accept": "application/json", "Content-Type": "application/json"}
 
@@ -47,6 +48,42 @@ def _raise(response: httpx.Response) -> None:
         raise RuntimeError(
             f"Jira API error {response.status_code}: {body}"
         )
+
+
+def _text_to_adf(text: str) -> dict[str, Any]:
+    """Convert a plain-text string to a minimal ADF document.
+
+    Blank-line-separated chunks become separate paragraph nodes.
+    Single newlines within a chunk become hardBreak inline nodes.
+    """
+    paragraphs = [chunk for chunk in text.split("\n\n") if chunk]
+    content: list[dict[str, Any]] = []
+    for para in paragraphs:
+        inline: list[dict[str, Any]] = []
+        lines = para.split("\n")
+        for i, line in enumerate(lines):
+            if line:
+                inline.append({"type": "text", "text": line})
+            if i < len(lines) - 1:
+                inline.append({"type": "hardBreak"})
+        if inline:
+            content.append({"type": "paragraph", "content": inline})
+    return {"version": 1, "type": "doc", "content": content}
+
+
+def _resolve_description(
+    description: str | None,
+    description_adf: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Return an ADF dict for the description field, or None if neither is provided.
+
+    ``description_adf`` takes precedence over ``description``.
+    """
+    if description_adf is not None:
+        return description_adf
+    if description is not None:
+        return _text_to_adf(description)
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -101,6 +138,7 @@ def create_issue(
     summary: str,
     issue_type: str = "Task",
     description: str | None = None,
+    description_adf: dict[str, Any] | None = None,
     priority: str | None = None,
 ) -> dict[str, Any]:
     """Create a new Jira issue.
@@ -109,7 +147,12 @@ def create_issue(
         project_key: The project key, e.g. APD
         summary: The issue summary / title
         issue_type: Issue type name, e.g. Task, Story, Bug (default: Task)
-        description: Optional plain-text description
+        description: Optional plain-text description (auto-converted to ADF).
+            Separate paragraphs with a blank line; line breaks within a paragraph
+            are preserved as hard breaks.
+        description_adf: Optional description as a raw Atlassian Document Format
+            (ADF) object, e.g. {"version": 1, "type": "doc", "content": [...]}.
+            Takes precedence over ``description`` when both are provided.
         priority: Optional priority name, e.g. High, Medium, Low
     """
     fields: dict[str, Any] = {
@@ -117,13 +160,14 @@ def create_issue(
         "summary": summary,
         "issuetype": {"name": issue_type},
     }
-    if description:
-        fields["description"] = description
+    adf = _resolve_description(description, description_adf)
+    if adf is not None:
+        fields["description"] = adf
     if priority:
         fields["priority"] = {"name": priority}
 
     with _client() as client:
-        r = client.post(f"{_API_BASE}/issue", json={"fields": fields})
+        r = client.post(f"{_API_BASE_V3}/issue", json={"fields": fields})
         _raise(r)
         data = r.json()
 
@@ -139,6 +183,7 @@ def update_issue(
     issue_key: str,
     summary: str | None = None,
     description: str | None = None,
+    description_adf: dict[str, Any] | None = None,
     priority: str | None = None,
     assignee_account_id: str | None = None,
 ) -> dict[str, Any]:
@@ -147,15 +192,21 @@ def update_issue(
     Args:
         issue_key: The Jira issue key, e.g. APD-42
         summary: New summary text (optional)
-        description: New description text (optional)
+        description: New plain-text description (auto-converted to ADF, optional).
+            Separate paragraphs with a blank line; line breaks within a paragraph
+            are preserved as hard breaks.
+        description_adf: New description as a raw Atlassian Document Format (ADF)
+            object (optional). Takes precedence over ``description`` when both are
+            provided.
         priority: New priority name, e.g. High, Medium, Low (optional)
         assignee_account_id: Atlassian account ID of the new assignee (optional)
     """
     fields: dict[str, Any] = {}
     if summary is not None:
         fields["summary"] = summary
-    if description is not None:
-        fields["description"] = description
+    adf = _resolve_description(description, description_adf)
+    if adf is not None:
+        fields["description"] = adf
     if priority is not None:
         fields["priority"] = {"name": priority}
     if assignee_account_id is not None:
@@ -165,7 +216,7 @@ def update_issue(
         return {"key": issue_key, "updated": False, "reason": "No fields provided"}
 
     with _client() as client:
-        r = client.put(f"{_API_BASE}/issue/{issue_key}", json={"fields": fields})
+        r = client.put(f"{_API_BASE_V3}/issue/{issue_key}", json={"fields": fields})
         _raise(r)
 
     return {"key": issue_key, "updated": True}
